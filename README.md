@@ -73,7 +73,7 @@ SpatialGraft/
 │   ├── qwen_attn_probe.py    # text->visual attention extraction
 │   ├── score_with_diffusion.py # CPU scorer (centroid / depth / bbox-oracle)
 │   ├── sd_spatial_signal.py  # diffusion cross-attention + depth extractor
-│   ├── method_a_attn_guide.py  # attention-grafting scaffold
+│   ├── graft_spatial.py      # injection: C1 attention-mix / C3 token-graft (+ hook stub)
 │   └── teachers/             # SpatialTeacher interface + reference teacher
 └── tests/
     └── test_cpu_modules.py   # CPU-only test suite
@@ -136,4 +136,4 @@ pip install "transformers==4.49.0" "diffusers==0.30.3" "accelerate==1.0.1" \
 
 ## License
 
-TBD.
+[MIT](LICENSE).

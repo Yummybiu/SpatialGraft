@@ -7,7 +7,7 @@ We intentionally do NOT load any GPU model here. Tests cover:
   * src/qwen_attn_probe.py  (token-span + grid factoring)
   * src/sd_spatial_signal.py  (prompt + normalisation)
   * src/analyze_2x2.py  (cells + McNemar)
-  * src/method_a_attn_guide.py (target mask construction)
+  * src/graft_spatial.py (target mask + C1 attention-mix + gate + C3 tokens)
 """
 from __future__ import annotations
 
@@ -35,7 +35,15 @@ from src.score_with_diffusion import (
 from src.qwen_attn_probe import find_image_token_span, patch_grid_for
 from src.sd_spatial_signal import make_prompt, normalize_map
 from src.analyze_2x2 import mcnemar_p_value, image_clustered_bootstrap
-from src.method_a_attn_guide import build_target_mask_from_sd
+from src.graft_spatial import (
+    GraftConfig,
+    build_target_mask_from_sd,
+    mix_attention_row,
+    cosine_mismatch,
+    should_inject,
+    layer_alpha,
+    build_graft_tokens,
+)
 from src.score_with_diffusion import (
     compare_depth_relation,
     normalize_depth_relation,
@@ -198,6 +206,71 @@ def test_target_mask_normalised_and_concentrated():
     top2 = np.argsort(target.flatten())[-2:]
     cols = top2 % 16
     assert cols[0] != cols[1]
+
+
+# ----- SpatialGraft injection math (C1 / gate / anneal / C3) ---------------
+
+
+def test_mix_attention_preserves_block_mass_and_shifts():
+    span = (2, 8)
+    row = np.zeros(10, dtype=np.float64)
+    row[0:2] = 0.1            # text mass 0.2
+    row[2:8] = 0.8 / 6        # visual mass 0.8 uniform
+    tgt = np.zeros(6); tgt[5] = 1.0
+    mixed = mix_attention_row(row, span, tgt, alpha=0.5)
+    assert abs(mixed[0:2].sum() - 0.2) < 1e-9   # text untouched
+    assert abs(mixed[2:8].sum() - 0.8) < 1e-9   # visual mass conserved
+    assert mixed[7] > row[7]                     # shifted toward target key
+    assert abs(mixed.sum() - 1.0) < 1e-9
+
+
+def test_mix_attention_alpha_zero_is_identity():
+    span = (1, 5)
+    row = np.array([0.2, 0.2, 0.2, 0.2, 0.2], dtype=np.float64)
+    tgt = np.array([1.0, 0, 0, 0], dtype=np.float64)
+    mixed = mix_attention_row(row, span, tgt, alpha=0.0)
+    assert np.allclose(mixed, row)
+
+
+def test_mix_attention_rejects_bad_target_len():
+    with pytest.raises(ValueError):
+        mix_attention_row(np.ones(10), (2, 8), np.ones(3), alpha=0.5)
+
+
+def test_cosine_mismatch_bounds():
+    t = np.array([0, 0, 1.0, 0])
+    assert cosine_mismatch(t, t) < 1e-9
+    assert abs(cosine_mismatch(np.array([1.0, 0, 0, 0]), t) - 1.0) < 1e-9
+    assert cosine_mismatch(np.zeros(4), t) == 1.0
+
+
+def test_should_inject_gate():
+    span = (2, 8)
+    tgt = np.zeros(6); tgt[5] = 1.0
+    cfg = GraftConfig(mismatch_gate=True, mismatch_thresh=0.3)
+    aligned = np.zeros(10); aligned[7] = 1.0       # already on target key
+    assert should_inject(aligned, span, tgt, cfg) is False
+    misaligned = np.zeros(10); misaligned[2] = 1.0
+    assert should_inject(misaligned, span, tgt, cfg) is True
+    assert should_inject(misaligned, span, tgt, GraftConfig(mismatch_gate=False)) is True
+
+
+def test_layer_alpha_annealing():
+    cfg = GraftConfig(alpha=0.4, annealing=True, target_layers=(10, 20, 30))
+    assert layer_alpha(cfg, 10) < layer_alpha(cfg, 30)
+    assert layer_alpha(cfg, 99) == 0.0
+    assert layer_alpha(GraftConfig(alpha=0.4, annealing=False), 10) == 0.4
+
+
+def test_build_graft_tokens_two_peaks():
+    sa = np.zeros((16, 16), dtype=np.float32); sa[8, 3] = 1.0
+    sb = np.zeros((16, 16), dtype=np.float32); sb[8, 12] = 1.0
+    _, target = build_target_mask_from_sd(sa, sb, (16, 16), sigma_blur=0.0)
+    info = build_graft_tokens(target, depth_order="a_front", n_tokens=2)
+    assert info["n_tokens"] == 2
+    cxs = sorted(d["cx"] for d in info["peaks_relcoord"])
+    assert cxs[0] < cxs[1]
+    assert info["depth_order"] == "a_front"
 
 
 # ----- depth scoring (v2 core) --------------------------------------------
