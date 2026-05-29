@@ -28,6 +28,13 @@ docs/paper_outline.md
 docs/lit_recon.md
 docs/download_checklist.md
 
+# ---- Local dev/sync infra (kept local; leak_scan.sh names the private
+#      companion experiment as a detection pattern, so must NOT be published) ----
+scripts/
+
+# ---- Claude Code project settings (contains local absolute paths) ----
+.claude/
+
 # ---- OS / editor cruft ----
 .DS_Store
 Thumbs.db

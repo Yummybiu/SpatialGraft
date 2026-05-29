@@ -69,12 +69,13 @@ SpatialGraft/
 │   ├── build_whatsup.py      # import What'sUp (2D control) — probe-first
 │   ├── data_loader.py        # typed loader for the eval schema
 │   ├── eval_qwen_spatial.py  # MLLM eval harness
+│   ├── eval_teacher_spatial.py # run any SpatialTeacher over an eval set
 │   ├── load_qwen.py          # Qwen2.5-VL loader (bf16 / int4)
 │   ├── qwen_attn_probe.py    # text->visual attention extraction
 │   ├── score_with_diffusion.py # CPU scorer (centroid / depth / bbox-oracle)
 │   ├── sd_spatial_signal.py  # diffusion cross-attention + depth extractor
 │   ├── graft_spatial.py      # injection: C1 attention-mix / C3 token-graft (+ hook stub)
-│   └── teachers/             # SpatialTeacher interface + reference teacher
+│   └── teachers/             # SpatialTeacher interface, OracleBBox + SD teachers
 └── tests/
     └── test_cpu_modules.py   # CPU-only test suite
 ```

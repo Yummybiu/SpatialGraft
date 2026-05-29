@@ -51,7 +51,10 @@ from src.score_with_diffusion import (
     score_depth_from_maps,
 )
 from src.teachers import OracleBBoxTeacher, SpatialTeacher
+from src.teachers.teacher_sd import SDTeacher
 from src.build_vsr import relation_bucket, vsr_record_to_item, caption_to_question
+from src.eval_teacher_spatial import score_item_with_teacher
+from src.data_loader import SpatialItem
 
 
 # ----- paths --------------------------------------------------------------
@@ -394,3 +397,78 @@ def test_vsr_caption_to_question_no_leak():
     q = caption_to_question("The cup is left of the cake.")
     assert q.endswith("Answer yes or no.")
     assert "true about the image" in q
+
+
+# ----- SD teacher (CPU-importable, lazy GPU) -------------------------------
+
+
+def test_sd_teacher_is_spatial_teacher_and_cpu_importable():
+    t = SDTeacher(model_dir=Path("/nonexistent/sd"), grid_hw=(16, 16))
+    assert isinstance(t, SpatialTeacher)
+    assert t.name == "sd"
+    assert t.provides_depth is False
+
+
+def test_sd_teacher_lazy_fails_on_missing_weights():
+    t = SDTeacher(model_dir=Path("/nonexistent/sd"))
+    with pytest.raises(FileNotFoundError):
+        t.localize(image="/nope.jpg", object_names=["cup", "cake"])
+
+
+def test_sd_teacher_rejects_too_few_names():
+    t = SDTeacher(model_dir=Path("/nonexistent/sd"))
+    with pytest.raises(ValueError):
+        t.localize(image="x", object_names=["cup"])
+
+
+# ----- eval wrapper scoring (teacher -> prediction) ------------------------
+
+
+def _mk_item(asked, axis, gold, relation=None, a="cup", b="cake"):
+    return SpatialItem(
+        image_id=1, file_name="x.jpg", image_path=Path("x.jpg"),
+        obj_a_cat=a, obj_b_cat=b,
+        obj_a_bbox=[0, 0, 10, 10], obj_b_bbox=[100, 0, 10, 10],
+        obj_a_center=[5, 5], obj_b_center=[105, 5],
+        axis=axis, asked_relation=asked, true_relation=asked,
+        question="q", gold=gold,
+    )
+
+
+def test_eval_wrapper_directional_via_oracle():
+    # cup left of cake -> oracle localizes cup left, cake right
+    t = OracleBBoxTeacher(grid_hw=(16, 16))
+    t.register("cup", [0, 100, 40, 60], (640, 480))
+    t.register("cake", [500, 100, 40, 60], (640, 480))
+    out = t.localize(None, ["cup", "cake"])
+    item = _mk_item("left", "horizontal", "yes")
+    row = score_item_with_teacher(out, item)
+    assert row["pred"] == "yes"
+    assert row["is_depth"] is False
+    assert all(k in row for k in ("image_id", "question", "gold", "pred", "axis"))
+
+
+def test_eval_wrapper_depth_abstains_without_depth():
+    # depth relation but teacher has no depth -> abstain 'no'
+    t = OracleBBoxTeacher(grid_hw=(16, 16))   # no object_depths => provides_depth False
+    t.register("bear", [200, 200, 80, 80], (640, 480))
+    t.register("person", [210, 190, 100, 160], (640, 480))
+    out = t.localize(None, ["bear", "person"])
+    item = _mk_item("in front of", "horizontal", "yes", relation="in front of",
+                    a="bear", b="person")
+    row = score_item_with_teacher(out, item)
+    assert row["is_depth"] is True
+    assert row["pred"] == "no"   # honest abstain, not a fabricated guess
+
+
+def test_eval_wrapper_depth_uses_depth_when_present():
+    t = OracleBBoxTeacher(grid_hw=(16, 16), object_depths={"bear": 1.0, "person": 3.0})
+    t.register("bear", [200, 200, 80, 80], (640, 480))
+    t.register("person", [210, 190, 100, 160], (640, 480))
+    out = t.localize(None, ["bear", "person"])
+    assert out.has_depth()
+    item = _mk_item("in front of", "horizontal", "yes", relation="in front of",
+                    a="bear", b="person")
+    row = score_item_with_teacher(out, item)
+    assert row["is_depth"] is True
+    assert row["pred"] == "yes"   # bear(near) in front of person(far)
