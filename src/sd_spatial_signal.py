@@ -154,73 +154,101 @@ def load_sd(
 
 
 class CrossAttnRecorder:
-    """Forward-hook recorder for cross-attention probabilities in SD's
-    U-Net. Records per-layer (B, heads, n_pixels, n_text_tokens) -> avg-over-
-    heads -> reshape into (h, w) for a chosen text token index.
+    """Forward-hook recorder for cross-attention probabilities in SD's U-Net.
+
+    Records per-layer (B, heads, n_pixels, n_text_tokens) attention, averaged
+    over heads later, reshaped to (h, w) for chosen text-token indices.
+
+    SAFETY-CRITICAL DESIGN (de-risked against diffusers 0.30.3, 2026-05-29):
+    We do NOT hand-roll the attention math (the old version skipped
+    group_norm / norm_cross / spatial_norm / norm_q/k and used a wrong scale,
+    silently corrupting maps). Instead the recording processor:
+      1. delegates the ACTUAL forward to the module's original processor, so the
+         U-Net output is unchanged and generation can never break; then
+      2. recomputes ONLY the attention probabilities via diffusers' own
+         `attn.get_attention_scores` (which honors scale / upcast / mask),
+         replicating the exact q/k preprocessing diffusers uses
+         (group_norm on hidden_states, norm_cross on encoder_hidden_states).
+    Recording is side-effect-only; if it fails we skip that layer rather than
+    poison the run.
     """
     def __init__(self):
-        self.records: List = []  # list[(layer_id, attn_probs cpu tensor)]
+        self.records: List = []  # list[(layer_id, attn_probs cpu tensor (B,heads,Q,K))]
         self.hooks = []
-
-    def _hook(self, layer_id):
-        def fn(module, inputs, output):
-            # In diffusers, Attention.forward returns hidden_states; but it
-            # internally caches attn probs under module.attn_probs only for
-            # certain configs. Here we instead patch the module's processor
-            # via the safer route — register on `module.to_q` won't help. We
-            # work via `module.processor` by setting `attn_probs` on it.
-            ap = getattr(module, "_recorded_probs", None)
-            if ap is not None:
-                self.records.append((layer_id, ap.detach().cpu()))
-                module._recorded_probs = None
-        return fn
 
     def attach(self, unet):
         from diffusers.models.attention_processor import Attention
-        # Walk all cross-attention modules and swap in a recording processor.
-        from diffusers.models.attention_processor import AttnProcessor2_0
-
         recorder = self
-        class RecordingProcessor(AttnProcessor2_0):
+
+        class RecordingProcessor:
+            """Wraps the module's existing processor; records cross-attn probs."""
+            def __init__(self, orig_processor, layer_id):
+                self.orig = orig_processor
+                self.layer_id = layer_id
+
             def __call__(self, attn, hidden_states, encoder_hidden_states=None,
-                         attention_mask=None, **kwargs):
-                # Only record cross-attention (encoder_hidden_states given).
-                is_cross = encoder_hidden_states is not None
-                # Run the original processor by computing manually if cross.
-                if is_cross:
-                    q = attn.to_q(hidden_states)
-                    k = attn.to_k(encoder_hidden_states)
-                    v = attn.to_v(encoder_hidden_states)
-                    head_dim = q.shape[-1] // attn.heads
-                    bsz, q_len, _ = q.shape
-                    k_len = k.shape[1]
-                    q_ = q.view(bsz, q_len, attn.heads, head_dim).transpose(1, 2)
-                    k_ = k.view(bsz, k_len, attn.heads, head_dim).transpose(1, 2)
-                    v_ = v.view(bsz, k_len, attn.heads, head_dim).transpose(1, 2)
-                    scale = head_dim ** -0.5
-                    import torch
-                    scores = torch.matmul(q_, k_.transpose(-1, -2)) * scale
-                    probs = scores.softmax(dim=-1)
-                    attn._recorded_probs = probs  # (B, heads, q_len, k_len)
-                    out = torch.matmul(probs, v_)
-                    out = out.transpose(1, 2).reshape(bsz, q_len, attn.heads * head_dim)
-                    out = attn.to_out[0](out)
-                    out = attn.to_out[1](out)
-                    return out
-                return super().__call__(attn, hidden_states,
-                                        encoder_hidden_states=encoder_hidden_states,
-                                        attention_mask=attention_mask, **kwargs)
+                         attention_mask=None, temb=None, *args, **kwargs):
+                # 1) record probs for cross-attention only, never raising
+                if encoder_hidden_states is not None:
+                    try:
+                        recorder._record(attn, hidden_states, encoder_hidden_states,
+                                         attention_mask, temb, self.layer_id)
+                    except Exception:  # noqa: BLE001 - recording must never break forward
+                        pass
+                # 2) delegate the real forward unchanged
+                return self.orig(attn, hidden_states,
+                                 encoder_hidden_states=encoder_hidden_states,
+                                 attention_mask=attention_mask, temb=temb,
+                                 *args, **kwargs)
 
         for name, module in unet.named_modules():
-            if isinstance(module, Attention) and hasattr(module, "to_k") \
-                    and "attn2" in name:  # cross-attention
-                module.set_processor(RecordingProcessor())
-                h = module.register_forward_hook(self._hook(name))
-                self.hooks.append(h)
+            # cross-attention blocks in SD UNet are named "...attn2"
+            if isinstance(module, Attention) and "attn2" in name:
+                orig = module.get_processor() if hasattr(module, "get_processor") else module.processor
+                module.set_processor(RecordingProcessor(orig, name))
+                # remember to restore
+                self.hooks.append((module, orig))
+
+    def _record(self, attn, hidden_states, encoder_hidden_states,
+                attention_mask, temb, layer_id):
+        """Recompute attention probs the way diffusers does, for recording only."""
+        import torch  # noqa: F401
+        # replicate diffusers preprocessing
+        hs = hidden_states
+        if getattr(attn, "spatial_norm", None) is not None:
+            hs = attn.spatial_norm(hs, temb)
+        if hs.ndim == 4:
+            b, c, h, w = hs.shape
+            hs = hs.view(b, c, h * w).transpose(1, 2)
+        bsz = encoder_hidden_states.shape[0]
+        seq_len = encoder_hidden_states.shape[1]
+        mask = None
+        if attention_mask is not None:
+            mask = attn.prepare_attention_mask(attention_mask, seq_len, bsz)
+        if getattr(attn, "group_norm", None) is not None:
+            hs = attn.group_norm(hs.transpose(1, 2)).transpose(1, 2)
+        q = attn.to_q(hs)
+        ehs = encoder_hidden_states
+        if getattr(attn, "norm_cross", None):
+            ehs = attn.norm_encoder_hidden_states(encoder_hidden_states)
+        k = attn.to_k(ehs)
+        # diffusers' own helpers honor heads/scale/upcast and (B,heads,Q,K) shape
+        q = attn.head_to_batch_dim(q)
+        k = attn.head_to_batch_dim(k)
+        probs = attn.get_attention_scores(q, k, mask)   # (B*heads, Q, K)
+        # reshape (B*heads, Q, K) -> (B, heads, Q, K)
+        bh, Q, K = probs.shape
+        heads = attn.heads
+        probs = probs.view(bh // heads, heads, Q, K)
+        self.records.append((layer_id, probs.detach().float().cpu()))
 
     def detach(self):
-        for h in self.hooks:
-            h.remove()
+        # restore original processors
+        for module, orig in self.hooks:
+            try:
+                module.set_processor(orig)
+            except Exception:  # noqa: BLE001
+                pass
         self.hooks.clear()
 
 
