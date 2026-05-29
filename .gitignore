@@ -1,0 +1,40 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+env/
+
+# ---- Model weights & large external data (never commit) ----
+models/
+assets_readonly/
+data/vsr_raw/
+data/whatsup/
+data/images/
+*.safetensors
+*.ckpt
+*.bin
+*.pth
+
+# ---- Generated outputs ----
+outputs/
+
+# ---- Internal working docs (kept local, not for public repo) ----
+docs/method_critique.md
+docs/method_redesign_v2.md
+docs/paper_outline.md
+docs/lit_recon.md
+docs/download_checklist.md
+
+# ---- OS / editor cruft ----
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# ---- Keep: tracked data the repo needs ----
+# data/spatial_eval.jsonl is generated & reproducible (small) — committed on purpose.
+!data/spatial_eval.jsonl
