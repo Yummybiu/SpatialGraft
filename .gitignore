@@ -27,6 +27,7 @@ docs/method_redesign_v2.md
 docs/paper_outline.md
 docs/lit_recon.md
 docs/download_checklist.md
+docs/adaptvis_recon.md
 
 # ---- Local dev/sync infra (kept local; leak_scan.sh names the private
 #      companion experiment as a detection pattern, so must NOT be published) ----
