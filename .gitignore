@@ -11,6 +11,9 @@ env/
 models/
 assets_readonly/
 data/vsr_raw/
+data/vsr_images/
+data/vsr_depth.jsonl
+data/vsr_direction.jsonl
 data/whatsup/
 data/images/
 *.safetensors
@@ -35,6 +38,10 @@ scripts/
 
 # ---- Claude Code project settings (contains local absolute paths) ----
 .claude/
+
+# ---- Personal / private notes (never publish) ----
+serendipity/
+serendipity.txt
 
 # ---- OS / editor cruft ----
 .DS_Store

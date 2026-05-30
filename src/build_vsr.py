@@ -46,6 +46,7 @@ if str(_PROJ_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJ_ROOT))
 
 from configs.paths import COCO_VAL_IMAGES, DATA_DIR, output_path  # noqa: E402
+from src.vsr_parse import parse_caption  # noqa: E402
 
 # VSR relation -> our category. Verified relation strings appear in the VSR
 # paper's meta-categories; we map the ones we care about and bucket the rest.
@@ -72,15 +73,20 @@ def caption_to_question(caption: str) -> str:
 
 def vsr_record_to_item(rec: dict) -> dict:
     """Convert a VSR jsonl record into a spatial_eval-compatible dict.
-    Note: VSR gives no bboxes, so obj_a/obj_b geometry is absent; downstream
-    bbox-oracle is therefore N/A for VSR (expected — VSR's value is human gold
-    on depth, not 2D geometry).
+    Parses the caption into the two object nouns (obj_a/obj_b) the spatial
+    teacher needs. VSR gives no bboxes, so bbox-oracle is N/A for VSR (its value
+    is human gold on depth, not 2D geometry).
     """
     label = int(rec["label"])
+    parsed = parse_caption(rec["caption"], rec["relation"])
+    obj_a, obj_b = (parsed if parsed else (None, None))
     return {
         "image_id": Path(rec["image"]).stem,      # keep as zero-padded string id
         "file_name": rec["image"],
         "relation": rec["relation"],
+        "obj_a": obj_a,
+        "obj_b": obj_b,
+        "parsed": parsed is not None,
         "bucket": relation_bucket(rec["relation"]),
         "caption": rec["caption"],
         "question": caption_to_question(rec["caption"]),

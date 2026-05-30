@@ -472,3 +472,55 @@ def test_eval_wrapper_depth_uses_depth_when_present():
     row = score_item_with_teacher(out, item)
     assert row["is_depth"] is True
     assert row["pred"] == "yes"   # bear(near) in front of person(far)
+
+
+# ----- VSR caption parser --------------------------------------------------
+
+
+def test_vsr_parse_copula_and_verb_relations():
+    from src.vsr_parse import parse_caption
+    assert parse_caption("The teddy bear is in front of the person.",
+                         "in front of") == ("teddy bear", "person")
+    assert parse_caption("The boat is left of the potted plant.",
+                         "left of") == ("boat", "potted plant")
+    assert parse_caption("The suitcase contains the cat.",
+                         "contains") == ("suitcase", "cat")          # verb-relation, no copula
+    assert parse_caption("The cake is at the right side of the apple.",
+                         "at the right side of") == ("cake", "apple")
+
+
+def test_vsr_parse_preserves_casing_and_handles_miss():
+    from src.vsr_parse import parse_caption
+    assert parse_caption("The Bus is perpendicular to the Car.",
+                         "perpendicular to") == ("Bus", "Car")
+    assert parse_caption("The cat sits.", "left of") is None
+    assert parse_caption("", "behind") is None
+
+
+def test_vsr_record_to_item_has_objs():
+    from src.build_vsr import vsr_record_to_item
+    rec = {"image": "000000050403.jpg",
+           "caption": "The teddy bear is in front of the person.",
+           "label": 1, "relation": "in front of"}
+    it = vsr_record_to_item(rec)
+    assert it["obj_a"] == "teddy bear" and it["obj_b"] == "person"
+    assert it["parsed"] is True
+    assert it["bucket"] == "depth" and it["gold"] == "yes"
+
+
+def test_vsr_loader_if_built():
+    # only meaningful when build_vsr has produced the files locally
+    from src.vsr_loader import load_vsr, VSRItem
+    from pathlib import Path
+    import configs.paths as P
+    if not (P.DATA_DIR / "vsr_depth.jsonl").exists():
+        pytest.skip("vsr_depth.jsonl not built (run build_vsr.py --build)")
+    items = load_vsr("depth", require_image=False)
+    assert items, "expected at least some depth items"
+    x = items[0]
+    assert isinstance(x, VSRItem)
+    assert x.obj_a_cat and x.obj_b_cat and x.relation
+    assert x.gold in ("yes", "no")
+    assert x.axis == "depth"        # depth relations report 'depth' axis
+    # scorer-compat shim present
+    assert x.asked_relation == x.relation
