@@ -1,5 +1,5 @@
 """
-Pilot Lock-2: 2x2 contingency analysis MLLM x Diffusion.
+Compare a vision-language model and a diffusion teacher on matching questions.
 
 For each item we have:
   - mllm_pred  in {yes, no}
@@ -13,9 +13,9 @@ We bucket each item into a 2x2 cell:
    MLLM correct |     A       |    B
    MLLM wrong   |     C       |    D
 
-Cell C ("MLLM wrong x SD correct") is our headroom: it bounds how much
-a method that "asks SD when uncertain" can possibly help. Pilot Lock-2
-demands cell C to be reasonably large (rough threshold: >= 10%).
+Cell C counts cases where the teacher could correct a model error.
+Its fraction is an upper bound for a selector that can only choose between
+the two answers. The table does not measure the gain of a trained selector.
 
 Inputs: two JSONL prediction files, each with `image_id`, `question`, `pred`,
 `gold` (optional `axis`). We join on (image_id, question).
@@ -249,9 +249,9 @@ def analyze(
     print(f"                | SD correct ({A+C})  | SD wrong ({B+D})")
     print(f"  MLLM correct  |     A={A:5d}      |    B={B:5d}")
     print(f"  MLLM wrong    |     C={C:5d}      |    D={D:5d}")
-    print(f"\nMLLM acc = {(A+B)/n:.4f}  [img-clustered 95% CI {mllm_lo:.4f}, {mllm_hi:.4f}]")
-    print(f"SD   acc = {(A+C)/n:.4f}  [img-clustered 95% CI {sd_lo:.4f}, {sd_hi:.4f}]")
-    print(f"Headroom (cell C) = {C/n:.4f}  ({C}/{n})  [CI {head_lo:.4f}, {head_hi:.4f}]")
+    print(f"\nMLLM acc = {(A+B)/n:.4f}  [95% CI by image {mllm_lo:.4f}, {mllm_hi:.4f}]")
+    print(f"SD   acc = {(A+C)/n:.4f}  [95% CI by image {sd_lo:.4f}, {sd_hi:.4f}]")
+    print(f"Only SD correct (cell C) = {C/n:.4f}  ({C}/{n})  [CI {head_lo:.4f}, {head_hi:.4f}]")
     print(f"McNemar exact two-sided p = {summary['mcnemar_p']:.4g}")
     mb = summary["majority_baselines"]
     if mb:
@@ -296,15 +296,21 @@ def _self_check():
     # mcnemar p known cases
     assert mcnemar_p_value(0, 0) == 1.0
     assert 0.0 < mcnemar_p_value(1, 9) < 0.05  # 1 vs 9 should be sig
-    print("self-check OK")
+    print("Analysis checks passed on four synthetic examples. No model outputs were used.")
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--mllm")
-    ap.add_argument("--sd")
-    ap.add_argument("--tag", default="pilot_2x2")
-    ap.add_argument("--selftest", action="store_true")
+    ap = argparse.ArgumentParser(
+        description="Compare matching questions and bootstrap accuracy by image.",
+        epilog="Pass both JSONL files to compare predictions. Each row needs image_id, question, gold and pred. "
+               "Omitting either file runs only the built-in checks.",
+    )
+    ap.add_argument("--mllm", help="Vision-language model predictions (JSONL)")
+    ap.add_argument("--sd", help="Diffusion teacher predictions (JSONL)")
+    ap.add_argument("--tag", default="pilot_2x2",
+                    help="Write joined rows and summaries under outputs/TAG (default %(default)s).")
+    ap.add_argument("--selftest", action="store_true",
+                    help="Use four synthetic examples instead of the supplied files.")
     args = ap.parse_args()
     if args.selftest or not (args.mllm and args.sd):
         _self_check()

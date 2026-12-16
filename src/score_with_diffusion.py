@@ -374,8 +374,8 @@ def _self_check():
     items = load_spatial_eval()
     summary = evaluate_bbox_oracle(items)
     assert summary["acc"] == 1.0, summary
-    print("self-check OK (incl. depth scoring)")
-    print(f"bbox-oracle on {summary['n']} items: acc={summary['acc']:.4f}  "
+    print("Geometry and depth checks passed. No model was run.")
+    print(f"Label agreement on {summary['n']} questions: acc={summary['acc']:.4f}  "
           f"(yes={summary['yes_acc']:.4f}, no={summary['no_acc']:.4f})")
 
 

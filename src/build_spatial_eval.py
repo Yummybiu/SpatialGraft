@@ -151,19 +151,22 @@ def build_questions(
 if __name__ == "__main__":
     from configs.paths import COCO_VAL_ANNOTATIONS
 
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description="Build paired direction questions from COCO bounding boxes.")
     p.add_argument(
         "--coco_ann",
         default=str(COCO_VAL_ANNOTATIONS),
-        help="READ-ONLY path to COCO instances json "
-             "(default from configs/paths.py; override via "
-             "SPATIALGRAFT_READONLY_ROOT or this flag)",
+        help="COCO instances JSON. Defaults to the validation annotations under SPATIALGRAFT_READONLY_ROOT.",
     )
-    p.add_argument("--out", default="data/spatial_eval.jsonl")
-    p.add_argument("--n_images", type=int, default=400)
-    p.add_argument("--min_area", type=float, default=2000.0)
-    p.add_argument("--gap_ratio", type=float, default=0.15)
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", default="data/spatial_eval.jsonl",
+                    help="Write the question pairs to this JSONL file (default %(default)s).")
+    p.add_argument("--n_images", type=int, default=400,
+                    help="Stop after collecting questions for this many images (default 400).")
+    p.add_argument("--min_area", type=float, default=2000.0,
+                    help="Minimum COCO annotation area in square pixels (default 2000).")
+    p.add_argument("--gap_ratio", type=float, default=0.15,
+                    help="Require centers to differ by more than this fraction of image width or height (default 0.15).")
+    p.add_argument("--seed", type=int, default=0,
+                    help="Random seed for sampling (default 0).")
     args = p.parse_args()
     build_questions(
         args.coco_ann,

@@ -88,13 +88,18 @@ def run_one(bundle, item: SpatialItem, yes_ids, no_ids, max_image_side=768):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", default="auto", choices=["auto", "bf16", "fp16", "int4"])
-    ap.add_argument("--out", default="qwen25vl_3b/spatial_eval_pred.jsonl")
-    ap.add_argument("--limit", type=int, default=0, help="0 = all")
-    ap.add_argument("--max_image_side", type=int, default=768)
-    ap.add_argument("--overwrite", action="store_true")
-    ap.add_argument("--log_every", type=int, default=20)
+    ap = argparse.ArgumentParser(description="Run Qwen2.5-VL on yes/no questions, skipping entries already saved.")
+    ap.add_argument("--mode", default="auto", choices=["auto", "bf16", "fp16", "int4"],
+                    help="Model precision (default auto).")
+    ap.add_argument("--out", default="qwen25vl_3b/spatial_eval_pred.jsonl",
+                    help="Prediction file relative to outputs/ (default %(default)s).")
+    ap.add_argument("--limit", type=int, default=0, help="Use the first N questions (default 0 for all).")
+    ap.add_argument("--max_image_side", type=int, default=768,
+                    help="Maximum image side in pixels (default 768).")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="Replace the existing prediction file instead of resuming.")
+    ap.add_argument("--log_every", type=int, default=20,
+                    help="Print progress every N new predictions (default 20).")
     args = ap.parse_args()
 
     out_p = output_path(args.out)

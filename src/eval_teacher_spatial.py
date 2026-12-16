@@ -158,11 +158,15 @@ def run_oracle(items: List[SpatialItem], out_path: Path, grid_hw=(24, 24)) -> di
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--teacher", default="oracle", choices=["oracle", "sd"])
-    ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--out", default=None)
-    ap.add_argument("--grid", type=int, default=24)
+    ap = argparse.ArgumentParser(description="Score spatial questions and save one prediction per line.")
+    ap.add_argument("--teacher", default="oracle", choices=["oracle", "sd"],
+                    help="Use annotated boxes on CPU (oracle, default) or a diffusion model (sd).")
+    ap.add_argument("--limit", type=int, default=0,
+                    help="Use the first N questions (default 0 for all).")
+    ap.add_argument("--out", default=None,
+                    help="Prediction file relative to outputs/ (default teacher_NAME/spatial_eval_pred.jsonl).")
+    ap.add_argument("--grid", type=int, default=24,
+                    help="Side length of the square localization grid (default 24).")
     args = ap.parse_args()
 
     items = load_spatial_eval(limit=args.limit if args.limit > 0 else None)
