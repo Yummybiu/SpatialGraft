@@ -1,46 +1,44 @@
 # SpatialGraft
 
-[![tests](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml/badge.svg)](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml) · [Dataset](docs/DATA.md) · [Scoring code](src/score_with_diffusion.py) · [Tests](tests/)
+[![tests](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml/badge.svg)](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml)
 
-**Can a vision-language model tell which object is on the left?** SpatialGraft builds paired spatial questions from object annotations and checks the answers against bounding-box geometry. It also contains experimental code for comparing a vision-language model with a frozen spatial expert.
+SpatialGraft is a set of experiments on spatial reasoning in vision-language models. The [evaluation set](data/spatial_eval.jsonl) has 535 pairs of yes/no questions about objects in 400 COCO images. Each pair keeps the image and objects fixed and reverses the direction.
 
-## Try one example
+For example, in image `117425` the center of the cup is at x = 40.385 and the center of the cake is at x = 158.03.
 
-The first record places a cup at x = 40.39 and a cake at x = 158.03, measured at the centers of their boxes. “Is the cup to the right of the cake?” should return **no**. The same rule generates and checks the labels below.
+```text
+Is the cup to the right of the cake?  no
+Is the cup to the left of the cake?   yes
+```
 
-| Axis | Yes | No | Total |
-|---|---:|---:|---:|
-| Left / right | 306 | 306 | 612 |
-| Above / below | 229 | 229 | 458 |
-| **Total** | **535** | **535** | **1,070** |
+There are 306 left/right pairs and 229 above/below pairs.
 
-The [paired questions](data/spatial_eval.jsonl) cover 400 images from COCO val2017. Comparing labels to box centers produces 1,070 agreements by construction. This checks the dataset and scorer only. Model accuracy and the effect of attention injection remain unverified.
+## Check the annotations
 
-## Run locally
-
-Use Python 3.10 or later. The geometry check runs on CPU without image files or model weights.
+The box coordinates are in the JSONL file, so this runs on CPU without downloading COCO images or model weights. Use Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/Yummybiu/SpatialGraft.git
 cd SpatialGraft
 python -m pip install numpy pillow pytest
 python src/score_with_diffusion.py
-python -m pytest -q -rs tests
 ```
 
-Tests that require the COCO images, the optional VSR split or the Diffusers attention module skip when these resources are absent.
+```text
+self-check OK (incl. depth scoring)
+bbox-oracle on 1070 items: acc=1.0000  (yes=1.0000, no=1.0000)
+```
 
-## Explore the implementation
+The [scorer](src/score_with_diffusion.py) recomputes each answer from the same box centers the [dataset builder](src/build_spatial_eval.py) used. All 1,070 labels should match. This command never runs a vision-language model.
 
-| Step | Files |
-|---|---|
-| Build pairs from annotations | [COCO builder](src/build_spatial_eval.py) · [VSR parser](src/vsr_parse.py) |
-| Convert model signals into spatial relations | [Scoring rules](src/score_with_diffusion.py) · [Spatial teachers](src/teachers/) |
-| Compare two sets of predictions | [Paired outcomes and image-clustered bootstrap](src/analyze_2x2.py) |
-| Explore attention interventions | [Attention mixing and token construction](src/graft_spatial.py) · [Unit tests](tests/test_cpu_modules.py) |
+## Working with models
 
-To rebuild the pairs, follow the [data setup instructions](docs/DATA.md), set `SPATIALGRAFT_READONLY_ROOT` to the external asset directory and run `python src/build_spatial_eval.py`. Experimental GPU modules require separate checkpoints.
+See [data and checkpoints](docs/DATA.md) for the directory layout. To regenerate the questions, set `SPATIALGRAFT_READONLY_ROOT` to the directory containing `coco/` and run `python src/build_spatial_eval.py`.
 
-## Code and data
+The [spatial teachers](src/teachers/) provide signals for the experimental [attention interventions](src/graft_spatial.py). These experiments require separate checkpoints. To compare two prediction files, [analyze_2x2.py](src/analyze_2x2.py) tracks which answers changed and bootstraps by image so that questions about the same scene stay together.
 
-The code is released under [MIT](LICENSE). The evaluation file is adapted from COCO Consortium’s 2017 validation annotations, distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The builder selects object pairs, calculates centers and creates new yes/no questions. See [COCO terms](https://cocodataset.org/dataset/termsofuse.htm). Images and model weights are excluded.
+Run `python -m pytest -q -rs tests` for the test suite. The skip summary lists any missing COCO files, VSR data or optional Diffusers dependencies.
+
+## License and attribution
+
+The [MIT license](LICENSE) covers the code. The questions are derived from the COCO Consortium’s [2017 validation annotations](https://cocodataset.org/#download) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The builder selects object pairs, computes box centers and generates directional questions and labels. See the [COCO terms](https://cocodataset.org/dataset/termsofuse.htm). Images and model weights are not included.
