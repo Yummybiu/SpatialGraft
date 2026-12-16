@@ -1,6 +1,6 @@
 # Data & weights
 
-External datasets and model weights are **not** committed to this repo. Download
+The repository contains a derived question set only. The original datasets and model weights are external. Download
 them yourself and point the code at them via `configs/paths.py` or the env vars
 `SPATIALGRAFT_READONLY_ROOT` (read-only assets) and `SPATIALGRAFT_DATA_ROOT`
 (this repo).
@@ -69,3 +69,8 @@ them yourself and point the code at them via `configs/paths.py` or the env vars
 
 - Qwen2.5-VL-3B-Instruct (default) under `READONLY_ROOT/Qwen/`, or
   LLaVA-1.5-7B. See `configs/paths.py` for the expected directory names.
+
+
+## Attribution for spatial_eval.jsonl
+
+Source: [COCO Consortium, 2017 validation instance annotations](https://cocodataset.org/#download), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [terms](https://cocodataset.org/dataset/termsofuse.htm). Changes include object-pair selection, bounding-box centers and generated directional questions with balanced binary labels. Source image files are not included.

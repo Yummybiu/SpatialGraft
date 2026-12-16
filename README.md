@@ -1,140 +1,46 @@
 # SpatialGraft
 
-**Training-free, inference-time grafting of a frozen spatial expert's
-competence into a frozen multimodal LLM (MLLM)** — no weight updates, no human
-boxes, single consumer GPU. First instantiated with Stable Diffusion as the
-expert (**SpatialGraft-SD**) to correct MLLM depth/occlusion and directional
-spatial-reasoning errors (in-front/behind, left/right, on/under).
+[![tests](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml/badge.svg)](https://github.com/Yummybiu/SpatialGraft/actions/workflows/tests.yml) · [Dataset](docs/DATA.md) · [Scoring code](src/score_with_diffusion.py) · [Tests](tests/)
 
-The framework is teacher-agnostic: any frozen spatial expert (image-diffusion
-cross-attention, a depth model, a detector) can be grafted through the same
-interface, which is what makes the method a framework rather than a single
-trick.
+**Can a vision-language model tell which object is on the left?** SpatialGraft builds paired spatial questions from object annotations and checks the answers against bounding-box geometry. It also contains experimental code for comparing a vision-language model with a frozen spatial expert.
 
-> Status: research code under active development. The CPU pipeline (dataset
-> construction, scoring logic, analysis, tests) runs today; the GPU stages
-> (MLLM baseline, diffusion signal extraction, attention grafting) are wired and
-> gated behind `--gpu`, pending model weights.
+## Try one example
 
-## Quickstart (CPU only — no model weights required)
+The first record places a cup at x = 40.39 and a cake at x = 158.03, measured at the centers of their boxes. “Is the cup to the right of the cake?” should return **no**. The same rule generates and checks the labels below.
+
+| Axis | Yes | No | Total |
+|---|---:|---:|---:|
+| Left / right | 306 | 306 | 612 |
+| Above / below | 229 | 229 | 458 |
+| **Total** | **535** | **535** | **1,070** |
+
+The [paired questions](data/spatial_eval.jsonl) cover 400 images from COCO val2017. Comparing labels to box centers produces 1,070 agreements by construction. This checks the dataset and scorer only. Model accuracy and the effect of attention injection remain unverified.
+
+## Run locally
+
+Use Python 3.10 or later. The geometry check runs on CPU without image files or model weights.
 
 ```bash
-# 1. Build the controlled spatial-relation eval set from COCO instances.
-python src/build_spatial_eval.py
-#    -> data/spatial_eval.jsonl  (1070 items, yes=no balanced, 400 images)
-
-# 2. Sanity: scoring logic + dataset internal consistency.
+git clone https://github.com/Yummybiu/SpatialGraft.git
+cd SpatialGraft
+python -m pip install numpy pillow pytest
 python src/score_with_diffusion.py
-#    -> bbox-oracle 100% (isolates scoring logic from teacher quality)
-
-# 3. Run the CPU test suite.
-python -m pytest tests/ -q
-
-# 4. Render bbox + verdict overview panels.
-python src/visualize_teaser.py --overview --n_per_axis 3
-#    -> outputs/teaser/*.png
+python -m pytest -q -rs tests
 ```
 
-## GPU stages (need a local MLLM + a diffusion model)
+Tests that require the COCO images, the optional VSR split or the Diffusers attention module skip when these resources are absent.
 
-```bash
-# MLLM baseline on the spatial set.
-python src/eval_qwen_spatial.py --mode bf16 \
-    --out qwen25vl_3b/spatial_eval_pred.jsonl
+## Explore the implementation
 
-# Diffusion spatial-signal extraction (needs SD weights, see configs/paths.py).
-python src/sd_spatial_signal.py --gpu
+| Step | Files |
+|---|---|
+| Build pairs from annotations | [COCO builder](src/build_spatial_eval.py) · [VSR parser](src/vsr_parse.py) |
+| Convert model signals into spatial relations | [Scoring rules](src/score_with_diffusion.py) · [Spatial teachers](src/teachers/) |
+| Compare two sets of predictions | [Paired outcomes and image-clustered bootstrap](src/analyze_2x2.py) |
+| Explore attention interventions | [Attention mixing and token construction](src/graft_spatial.py) · [Unit tests](tests/test_cpu_modules.py) |
 
-# MLLM x diffusion contingency analysis (image-clustered bootstrap CIs).
-python src/analyze_2x2.py \
-    --mllm outputs/qwen25vl_3b/spatial_eval_pred.jsonl \
-    --sd   outputs/sd/spatial_eval_pred.jsonl \
-    --tag  qwen3b_sd
-```
+To rebuild the pairs, follow the [data setup instructions](docs/DATA.md), set `SPATIALGRAFT_READONLY_ROOT` to the external asset directory and run `python src/build_spatial_eval.py`. Experimental GPU modules require separate checkpoints.
 
-## Repo layout
+## Code and data
 
-```
-SpatialGraft/
-├── configs/
-│   └── paths.py              # path config + write-guard (override via env vars)
-├── data/
-│   └── spatial_eval.jsonl    # controlled COCO-derived spatial set (generated)
-├── docs/
-│   └── DATA.md               # how to obtain external datasets / weights
-├── src/
-│   ├── analyze_2x2.py        # MLLM x teacher contingency + clustered bootstrap
-│   ├── build_spatial_eval.py # build the COCO-derived spatial set
-│   ├── build_vsr.py          # import VSR into the eval schema (+ coverage probe)
-│   ├── build_whatsup.py      # import What'sUp (2D control) — probe-first
-│   ├── data_loader.py        # typed loader for the eval schema
-│   ├── eval_qwen_spatial.py  # MLLM eval harness
-│   ├── eval_teacher_spatial.py # run any SpatialTeacher over an eval set
-│   ├── load_qwen.py          # Qwen2.5-VL loader (bf16 / int4)
-│   ├── qwen_attn_probe.py    # text->visual attention extraction
-│   ├── score_with_diffusion.py # CPU scorer (centroid / depth / bbox-oracle)
-│   ├── sd_spatial_signal.py  # diffusion cross-attention + depth extractor
-│   ├── graft_spatial.py      # injection: C1 attention-mix / C3 token-graft (+ hook stub)
-│   └── teachers/             # SpatialTeacher interface, OracleBBox + SD teachers
-└── tests/
-    └── test_cpu_modules.py   # CPU-only test suite
-```
-
-## Configuring paths
-
-External datasets and model weights live **outside** the repo. Point the code
-at them via environment variables (or edit `configs/paths.py`):
-
-```bash
-export SPATIALGRAFT_READONLY_ROOT=/path/to/readonly/assets   # COCO, model weights
-export SPATIALGRAFT_DATA_ROOT=/path/to/SpatialGraft           # this repo (writeable)
-```
-
-`configs/paths.py` refuses to write anywhere under the read-only root, so your
-source datasets can never be modified by accident. See `docs/DATA.md` for what
-to download (COCO val2017, VSR jsonl, a Stable Diffusion checkpoint).
-
-## Environment
-
-```text
-python         3.10
-torch          2.5.1 (cu121)
-transformers   4.49.0
-diffusers      0.30.3
-accelerate     1.0.1
-bitsandbytes   0.49.2
-qwen-vl-utils
-```
-
-```bash
-conda create -n spatialdiff python=3.10
-conda activate spatialdiff
-pip install "torch==2.5.1" --index-url https://download.pytorch.org/whl/cu121
-pip install "transformers==4.49.0" "diffusers==0.30.3" "accelerate==1.0.1" \
-            "qwen-vl-utils" "bitsandbytes"
-```
-
-> Note (Windows + conda): if you create this env by cloning another env, the
-> copied `pip.exe` may still target the parent env — always install with
-> `<env>/python.exe -m pip ...`.
-
-## Hard rules (every contributor must follow)
-
-1. **External datasets/weights live OUTSIDE the repo and are read-only.** Point
-   the project at your local COCO / model weights via `configs/paths.py` (or the
-   `SPATIALGRAFT_DATA_ROOT` / `SPATIALGRAFT_READONLY_ROOT` env vars). The code
-   never writes outside the project tree; `configs/paths.py` enforces this with
-   `assert_writable_target()` — use `output_path(...)` for anything you write.
-2. **Single consumer GPU, often shared.** Default to bf16 + a 3B MLLM; gate
-   every GPU import behind `--gpu` so modules stay CPU-importable. Free each
-   model between stages (load MLLM → dump → free → load diffusion → dump → free
-   → CPU analysis) so the teacher and MLLM never co-reside in VRAM.
-3. **On Windows + conda, don't use `pip.exe` in a cloned env.** It writes to the
-   parent env. Use `<env>/python.exe -m pip` always.
-4. **External-agent / second-hand citations are not citable.** Verify every
-   arXiv ID and abstract via
-   `curl https://export.arxiv.org/api/query?id_list=...` before relying on it.
-
-## License
-
-[MIT](LICENSE).
+The code is released under [MIT](LICENSE). The evaluation file is adapted from COCO Consortium’s 2017 validation annotations, distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The builder selects object pairs, calculates centers and creates new yes/no questions. See [COCO terms](https://cocodataset.org/dataset/termsofuse.htm). Images and model weights are excluded.
